@@ -71,8 +71,20 @@ async def errors(request, handler):
         return web.json_response({"error": f"requête invalide : {err}"}, status=400)
 
 
-async def show(request, make_animation) -> web.Response:
+def target(request, data: dict | None = None) -> Wall:
+    """Tout le mur, ou un seul écran si « screen » est donné (corps JSON ou ?screen=1)."""
     wall = request.app[WALL]["wall"]
+    screen = (data or {}).get("screen", request.query.get("screen", "all"))
+    if screen == "all":
+        return wall
+    count = len(wall.panels)
+    if str(screen) not in map(str, range(1, count + 1)):
+        raise ValueError(f"screen : all, ou un numéro de 1 à {count}")
+    return wall.only(int(screen))
+
+
+async def show(request, make_animation, data: dict | None = None) -> web.Response:
+    wall = target(request, data)
     await wall.connect()  # la taille exacte n'est connue qu'une fois connecté
     anim = await asyncio.to_thread(make_animation, wall.size)
     await wall.show(anim)
@@ -133,20 +145,22 @@ def build(options: dict, size) -> render.Animation:
 
 
 async def post_text(request):
-    options = text_options(await body(request))
-    return await show(request, lambda size: build(options, size))
+    data = await body(request)
+    options = text_options(data)
+    return await show(request, lambda size: build(options, size), data)
 
 
 async def post_template(request):
-    options = template_options(await body(request))
-    return await show(request, lambda size: build(options, size))
+    data = await body(request)
+    options = template_options(data)
+    return await show(request, lambda size: build(options, size), data)
 
 
 async def post_render(request):
     """Aperçu sans envoi aux écrans. Avec name : un modèle ; sinon : comme /api/text."""
     data = await body(request)
     options = template_options(data) if "name" in data else text_options(data)
-    size = request.app[WALL]["wall"].expected_size
+    size = target(request, data).expected_size
     gif = await asyncio.to_thread(lambda: render.to_gif(build(options, size)))
     return web.Response(body=gif, content_type="image/gif")
 
@@ -227,23 +241,25 @@ async def show_library_image(request):
 
 
 async def post_brightness(request):
-    value = int((await body(request))["value"])
+    data = await body(request)
+    value = int(data["value"])
     if not 1 <= value <= 100:
         raise ValueError("value : de 1 à 100")
-    await request.app[WALL]["wall"].command(p.BRIGHTNESS, value)
+    await target(request, data).command(p.BRIGHTNESS, value)
     return web.json_response({"ok": True})
 
 
 async def post_power(request):
-    on = (await body(request))["on"]
+    data = await body(request)
+    on = data["on"]
     if not isinstance(on, bool):
         raise ValueError("on : true ou false")
-    await request.app[WALL]["wall"].command(p.POWER, on)
+    await target(request, data).command(p.POWER, on)
     return web.json_response({"ok": True})
 
 
 async def post_clear(request):
-    await request.app[WALL]["wall"].clear()
+    await target(request).clear()
     return web.json_response({"ok": True})
 
 

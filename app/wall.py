@@ -13,9 +13,15 @@ BLANK_SECONDS = 0.4
 
 class Wall:
     def __init__(self, addresses: list[str], layout: str, link_class=BleLink):
-        self.panels = [Panel(a, link_class) for a in addresses]
+        self.panels = [Panel(a, link_class, i + 1) for i, a in enumerate(addresses)]
         self.layout = layout
         self.lock = asyncio.Lock()
+
+    def only(self, number: int) -> "Wall":
+        """Le même mur réduit à un seul écran (connexion et verrou partagés)."""
+        view = Wall([], self.layout)
+        view.panels, view.lock = [self.panels[number - 1]], self.lock
+        return view
 
     @property
     def size(self) -> tuple[int, int]:
@@ -48,7 +54,7 @@ class Wall:
                     except Exception as close_err:
                         log.debug("fermeture de %s : %r", panel.address, close_err)
                     if last:
-                        raise PanelError(f"écran {i + 1} ({panel.address}) : {reason}") from err
+                        raise PanelError(f"écran {panel.number} ({panel.address}) : {reason}") from err
 
         if not self.panels:
             raise PanelError("aucun écran configuré")

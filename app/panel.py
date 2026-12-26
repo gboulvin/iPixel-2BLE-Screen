@@ -108,8 +108,8 @@ class SimLink:
 
 
 class Panel:
-    def __init__(self, address: str, link_class=BleLink):
-        self.address = address
+    def __init__(self, address: str, link_class=BleLink, number: int = 1):
+        self.address, self.number = address, number
         self.link = link_class(address, self._notified)
         self.replies: asyncio.Queue[bytes] = asyncio.Queue()
         self.code: int | None = None

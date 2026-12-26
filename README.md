@@ -45,45 +45,12 @@ Gladys n'a donc pas besoin de gérer le Bluetooth. Autres exemples :
 | Afficher un modèle | `/api/template` | `{"name": "sonnette"}` |
 | Modèle avec un autre texte | `/api/template` | `{"name": "colis", "text": "📦 Colis de Léa"}` |
 | Image de la bibliothèque | `/api/library/chat/show` | - |
+| Un seul écran | `/api/text` | `{"text": "21°", "screen": 1}` |
 | Texte de deux couleurs | `/api/text` | `{"text": "[red]21°[/] dedans"}` |
 
 ## API
 
-| Requête | Corps |
-|---|---|
-| `POST /api/text` | voir « Options du texte » |
-| `POST /api/template` | `{"name": "..."}`, plus toute option du texte pour modifier le modèle |
-| `POST /api/render` | comme `/api/text` ou `/api/template`, mais renvoie le GIF sans rien envoyer aux écrans |
-| `GET /api/templates` | liste des modèles |
-| `PUT /api/library/<nom>` | ajoute une image ou un GIF (corps brut, ou champ `file`) |
-| `POST /api/library/<nom>/show?fit=contain` | affiche une image de la bibliothèque |
-| `GET /api/library`, `DELETE /api/library/<nom>` | - |
-| `POST /api/image?fit=contain` | le fichier image ou GIF (corps brut, ou champ `file`). `fit` : `contain`, `cover`, `stretch` |
-| `POST /api/brightness` | `{"value": 1-100}` |
-| `POST /api/power` | `{"on": true}` |
-| `POST /api/clear`, `/api/identify` | - |
-| `POST /api/disconnect` | libère les écrans pour le téléphone ; reconnexion automatique à la commande suivante |
-| `GET /api/status`, `/api/scan`, `/api/preview.gif` | - |
-
-En cas d'échec, la réponse est `{"error": "..."}` avec un code 400 (requête) ou 502 (écran).
-
-```bash
-curl -X POST http://localhost:8080/api/image?fit=cover --data-binary @photo.png
-```
-
-### Options du texte
-
-| Option | Valeurs |
-|---|---|
-| `text` | 300 caractères au plus, emojis acceptés, `\n` pour plusieurs lignes. `[red]`, `[#ff8800]` changent la couleur, `[/]` revient à la normale |
-| `mode` | `auto` (défile si trop long), `static`, `scroll`, `scroll_right`, `up`, `down` |
-| `effect` | `none`, `blink`, `breathe`, `wave`, `typewriter` |
-| `speed` | 5 à 200 pixels par seconde |
-| `fill` | `solid` (avec `color`), `gradient` ou `letters` (avec `colors`, 2 à 8 couleurs), `rainbow` |
-| `scene` | `fire`, `matrix`, `plasma`, `rainbow`, `stars`, `snow`, `rain`, `confetti`, `fireworks` ; `text` est alors facultatif |
-| `background` | couleur du fond |
-| `border`, `border_color` | `none`, `solid`, `chase`, `rainbow` |
-| `image` | nom d'une image de la bibliothèque, placée à gauche du texte |
+Toutes les requêtes et options, avec des exemples : [docs/API.md](docs/API.md).
 
 Pour ajouter un modèle, complétez `app/templates.py`.
 

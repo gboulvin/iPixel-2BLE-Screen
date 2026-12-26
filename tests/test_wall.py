@@ -1,5 +1,8 @@
 import asyncio
 import io
+import json
+import re
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -187,3 +190,47 @@ def test_library_and_templates_http(monkeypatch, tmp_path):
 def test_typewriter_keeps_cursor_visible_on_long_text():
     strip = effects.Strip("Un texte vraiment trop long", 16)
     assert strip.width > 128 and strip.ends == sorted(strip.ends) and strip.ends[0] > 0
+
+
+def test_single_screen(monkeypatch, tmp_path):
+    monkeypatch.setenv("SIMULATE", "1")
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("PANELS", f"{A},{B}")
+
+    async def run():
+        async with TestClient(TestServer(server.make_app())) as c:
+            assert (await c.post("/api/text", json={"text": "A", "background": "red"})).status == 200
+            one, two = (x.link for x in c.server.app[server.WALL]["wall"].panels)
+            before, count = one.showing, len(one.events)
+            r = await c.post("/api/text", json={"text": "B", "background": "blue", "screen": 2})
+            assert (await r.json())["size"] == [64, 16]
+            assert two.frames()[0].getpixel((0, 0)) == (0, 0, 255)
+            for path, data in [("brightness", {"value": 10, "screen": 2}), ("power", {"on": False, "screen": "2"}),
+                               ("template?screen=2", {"name": "feu"}), ("clear?screen=2", {})]:
+                assert (await c.post(f"/api/{path}", json=data)).status == 200, path
+            assert one.showing == before and len(one.events) == count  # l'écran 1 n'a rien reçu
+            for bad in (0, 3, "x"):
+                assert (await c.post("/api/text", json={"text": "x", "screen": bad})).status == 400
+    asyncio.run(run())
+
+
+def test_documented_examples(monkeypatch, tmp_path):
+    """Chaque exemple JSON de docs/API.md doit être accepté."""
+    monkeypatch.setenv("SIMULATE", "1")
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("PANELS", f"{A},{B}")
+    doc = (Path(__file__).parent.parent / "docs" / "API.md").read_text()
+    examples = re.findall(r"```http\nPOST (\S+)\n+(\{.*?\})\n```", doc, re.S)
+    assert len(examples) >= 10
+
+    async def run():
+        async with TestClient(TestServer(server.make_app())) as c:
+            buf = io.BytesIO()
+            Image.new("RGB", (16, 16), "red").save(buf, "PNG")
+            assert (await c.put("/api/library/chat", data=buf.getvalue())).status == 200
+            for path, data in examples:
+                r = await c.post(path, json=json.loads(data))
+                assert r.status == 200, (path, data, await r.text())
+            for name in TEMPLATES:
+                assert f"`{name}`" in doc, name
+    asyncio.run(run())
