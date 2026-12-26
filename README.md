@@ -1,5 +1,7 @@
 # iPixel-2BLE-Screen
 
+![Démonstration (simulation)](docs/images/demo.gif)
+
 Pilote deux écrans LED iPixel Color (Bluetooth) comme un seul grand écran : deux 64x16 deviennent
 un 128x16 (côte à côte) ou un 64x32 (empilés). Page web et API HTTP, dans un petit conteneur Docker.
 
@@ -30,6 +32,8 @@ et `LAYOUT=horizontal` (ou `vertical`). Le réglage enregistré dans la page web
 Pour essayer sans écrans : `SIMULATE=1`, avec deux adresses quelconques.
 
 ## Avec Gladys Assistant
+
+Tutoriel illustré, avec des exemples de scènes : [docs/TUTORIEL-GLADYS.md](docs/TUTORIEL-GLADYS.md).
 
 Dans une scène, ajoutez l'action « Faire une requête HTTP » :
 
