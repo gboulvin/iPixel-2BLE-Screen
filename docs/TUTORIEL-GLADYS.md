@@ -5,7 +5,7 @@
 Les petits écrans LED Bluetooth « iPixel Color » sont bon marché, mais leur application a deux limites : elle ne
 sait pas réunir deux écrans 64x16, et elle ne se connecte à aucune domotique.
 
-**iPixel-2BLE-Screen** règle les deux. C'est un petit conteneur Docker, au code public, qui :
+**iPixel-2BLE-Screen** règle les deux. C'est un petit conteneur Docker, libre (licence MIT), qui :
 
 - pilote un ou deux écrans en Bluetooth, réunis en un seul (128x16 côte à côte, 64x32 empilés) ou séparément ;
 - propose une page web pour envoyer textes, emojis, effets, images et GIF ;

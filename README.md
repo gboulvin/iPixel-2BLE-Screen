@@ -85,3 +85,7 @@ Protocole documenté par [woutvde/ipixel](https://github.com/woutvde/ipixel),
 [pypixelcolor](https://github.com/lucagoc/pypixelcolor) et
 [ha-ipixel-color](https://github.com/cagcoach/ha-ipixel-color) ; la méthode de synchronisation vient du
 [fork de wian007](https://github.com/wian007/ha-ipixel-color).
+
+## Licence
+
+[MIT](LICENSE) : vous pouvez copier, modifier et redistribuer ce code en conservant la mention de copyright.
