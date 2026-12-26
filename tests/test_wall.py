@@ -1,0 +1,111 @@
+import asyncio
+import io
+
+import pytest
+from aiohttp.test_utils import TestClient, TestServer
+from PIL import Image, ImageSequence
+
+from app import protocol as p
+from app import render, server
+from app.panel import PanelError, SimLink
+from app.wall import Wall
+
+A, B = "AA:BB:CC:DD:EE:01", "AA:BB:CC:DD:EE:02"
+
+
+def shown(wall):
+    """Recompose les images réellement affichées, à chaque instant (pas de 10 ms)."""
+    timelines = []
+    for panel in wall.panels:
+        ticks = []
+        with Image.open(io.BytesIO(panel.link.showing)) as gif:
+            for f in ImageSequence.Iterator(gif):
+                ticks += [f.convert("RGB")] * (f.info["duration"] // 10)
+        timelines.append(ticks)
+    return timelines
+
+
+@pytest.mark.parametrize("layout,size", [("horizontal", (128, 16)), ("vertical", (64, 32))])
+def test_scroll_is_continuous_across_panels(layout, size):
+    async def run():
+        wall = Wall([A, B], layout, SimLink)
+        await wall.connect()
+        assert wall.size == size
+        anim = render.text("Température extérieure : 21 °C, ça chauffe !", size, color="#ff8800")
+        assert not anim.still
+        await wall.show(anim)
+        expected = [f for f, d in zip(anim.frames, anim.delays) for _ in range(d // 10)]
+        left, right = shown(wall)
+        assert len(left) == len(right) == len(expected)
+        for want, *tiles in zip(expected, left, right):
+            for box, tile in zip(wall._boxes(), tiles):
+                assert want.crop(box).tobytes() == tile.tobytes()
+        # le départ commun n'est donné qu'une fois tous les envois finis
+        shows = [t for x in wall.panels for t, c, _ in x.link.events if c == p.SHOW_SLOTS]
+        uploads = [t for x in wall.panels for t, c, _ in x.link.events if c == p.GIF]
+        assert min(shows) >= max(uploads)
+        diy = [[b[0] for _, c, b in x.link.events if c == p.DIY] for x in wall.panels]
+        assert diy == [[1, 0], [1, 0]]
+    asyncio.run(run())
+
+
+def test_still_is_split_and_not_stored():
+    async def run():
+        wall = Wall([A, B], "horizontal", SimLink)
+        await wall.connect()
+        img = Image.new("RGB", (128, 16), "red")
+        img.paste("blue", (64, 0, 128, 16))
+        buf = io.BytesIO(); img.save(buf, "PNG")
+        await wall.show(render.image(buf.getvalue(), wall.size))
+        colors = [x.link.frames()[0].getpixel((5, 5)) for x in wall.panels]
+        assert colors == [(255, 0, 0), (0, 0, 255)]
+        assert all(not x.link.slots for x in wall.panels)
+    asyncio.run(run())
+
+
+def test_known_packets():
+    # octets relevés sur un vrai 64x16 (documentation woutvde/ipixel)
+    assert p.packet(p.BRIGHTNESS, bytes([50])).hex() == "0500048032"
+    assert p.show_slot(1).hex() == "07000880010001"
+    head = p.gif_packets(b"x" * 238, 101, 4096)[0][:15]
+    assert head[:9].hex() == "fd00030000ee000000" and head[13:].hex() == "0265"
+
+
+def test_dead_panel_is_named_and_link_retried():
+    class Dead(SimLink):
+        tries = 0
+        async def connect(self):
+            Dead.tries += 1
+            raise OSError("hors de portée")
+
+    async def run():
+        wall = Wall([A, B], "horizontal", SimLink)
+        wall.panels[1].link = Dead(B, None)
+        with pytest.raises(PanelError, match=f"écran 2 .{B}.*hors de portée"):
+            await wall.connect()
+        assert Dead.tries == 2
+    asyncio.run(run())
+
+
+def test_http_api(monkeypatch, tmp_path):
+    monkeypatch.setenv("SIMULATE", "1")
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("PANELS", raising=False)
+
+    async def run():
+        async with TestClient(TestServer(server.make_app())) as c:
+            assert (await c.post("/api/text", json={"text": "x"})).status == 502  # rien de configuré
+            r = await c.post("/api/config", json={"panels": [A, B], "layout": "horizontal"})
+            assert r.status == 200
+            r = await c.post("/api/text", json={"text": "21 °C"})
+            assert await r.json() == {"ok": True, "size": [128, 16], "frames": 1}
+            for path, data in [("brightness", {"value": 40}), ("power", {"on": True}), ("clear", {}),
+                               ("identify", {}), ("disconnect", {})]:
+                assert (await c.post(f"/api/{path}", json=data)).status == 200, path
+            for path, data in [("text", {}), ("text", {"text": "a", "color": "zz"}), ("text", {"text": "a", "speed": 0}),
+                               ("brightness", {"value": 0}), ("config", {"panels": ["x"], "layout": "horizontal"}),
+                               ("image", {"pas": "une image"})]:
+                assert (await c.post(f"/api/{path}", json=data)).status == 400, (path, data)
+            assert (await c.get("/api/preview.gif")).content_type == "image/gif"
+        assert server.load_config() == {"panels": [A, B], "layout": "horizontal"}
+    asyncio.run(run())

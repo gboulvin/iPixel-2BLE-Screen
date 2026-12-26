@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mur iPixel</title>
+<style>
+:root{color-scheme:light dark}
+body{font:16px system-ui,sans-serif;max-width:640px;margin:0 auto;padding:16px}
+fieldset{border:1px solid #8886;border-radius:8px;margin:0 0 16px;padding:12px;display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+legend{font-weight:600}
+textarea{width:100%;box-sizing:border-box;font:inherit}
+button,select,input{font:inherit;min-height:38px}
+input[type=text]{width:12em}
+#preview{width:100%;image-rendering:pixelated;background:#000;border-radius:8px;min-height:80px;display:block;margin-bottom:12px}
+#msg{min-height:1.5em;margin:0 0 12px}.err{color:#d33}
+</style></head><body>
+<h1>Mur iPixel</h1>
+<img id="preview" alt="Aperçu du dernier contenu envoyé">
+<p id="msg" role="status"></p>
+<fieldset><legend>Texte</legend>
+<textarea id="text" rows="2" aria-label="Texte à afficher">Bonjour !</textarea>
+<label>Couleur <input type="color" id="color" value="#ff8800"></label>
+<label>Fond <input type="color" id="background" value="#000000"></label>
+<select id="mode" aria-label="Défilement"><option value="auto">Défile si trop long</option><option value="scroll">Défile toujours</option><option value="static">Fixe</option></select>
+<label>Vitesse <input type="range" id="speed" min="10" max="120" value="40"></label>
+<button id="sendText">Envoyer</button></fieldset>
+<fieldset><legend>Image ou GIF</legend>
+<input type="file" id="file" accept="image/*" aria-label="Fichier image">
+<select id="fit" aria-label="Cadrage"><option value="contain">Image entière</option><option value="cover">Remplir (rogne)</option><option value="stretch">Étirer</option></select>
+<button id="sendImage">Envoyer</button></fieldset>
+<fieldset><legend>Écrans</legend>
+<label>Luminosité <input type="range" id="bright" min="1" max="100" value="50"></label>
+<button id="on">Allumer</button><button id="off">Éteindre</button><button id="clear">Effacer</button>
+<button id="disconnect">Libérer le Bluetooth</button></fieldset>
+<fieldset><legend>Configuration</legend>
+<button id="scan">Rechercher les écrans</button>
+<label>Écran 1 (gauche ou haut) <input type="text" id="p1" list="found"></label>
+<label>Écran 2 (droite ou bas) <input type="text" id="p2" list="found"></label><datalist id="found"></datalist>
+<select id="layout" aria-label="Disposition"><option value="horizontal">Côte à côte</option><option value="vertical">Empilés</option></select>
+<button id="swap">Inverser</button><button id="save">Enregistrer</button><button id="identify">Numéroter les écrans</button></fieldset>
+<script>
+const $=id=>document.getElementById(id);
+function say(t,err){$('msg').textContent=t;$('msg').className=err?'err':''}
+async function api(path,opt){const r=await fetch('api/'+path,opt);const j=await r.json().catch(()=>({}));if(!r.ok)throw Error(j.error||r.statusText);return j}
+const post=(path,data)=>api(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data||{})});
+const refresh=()=>{$('preview').src='api/preview.gif?'+Date.now()};
+function bind(id,busy,fn,ev='click'){$(id).addEventListener(ev,async()=>{const b=$(id);b.disabled=true;say(busy);try{say(await fn()||'Terminé')}catch(e){say(e.message,true)}finally{b.disabled=false}})}
+bind('sendText','Envoi…',async()=>{await post('text',{text:$('text').value,color:$('color').value,background:$('background').value,mode:$('mode').value,speed:+$('speed').value});refresh()});
+bind('sendImage','Envoi…',async()=>{const f=$('file').files[0];if(!f)throw Error('Choisissez un fichier');await api('image?fit='+$('fit').value,{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:f});refresh()});
+bind('bright','Réglage…',()=>post('brightness',{value:+$('bright').value}).then(()=>0),'change');
+bind('on','Allumage…',()=>post('power',{on:true}).then(()=>0));
+bind('off','Extinction…',()=>post('power',{on:false}).then(()=>0));
+for(const c of['clear','identify'])bind(c,'Envoi…',()=>post(c).then(()=>0));
+bind('disconnect','Déconnexion…',()=>post('disconnect').then(()=>'Écrans libérés : le téléphone peut s’y connecter'));
+bind('scan','Recherche (8 s)…',async()=>{const l=await api('scan');$('found').replaceChildren(...l.map(d=>{const o=document.createElement('option');o.value=d.address;o.label=d.name+' ('+d.rssi+' dBm)';return o}));
+ if(!$('p1').value&&!$('p2').value)l.slice(0,2).forEach((d,i)=>$('p'+(i+1)).value=d.address);return l.length+' écran(s) trouvé(s)'+(l.length?'. Pensez à enregistrer.':'')});
+bind('save','Enregistrement…',()=>post('config',{panels:[$('p1').value,$('p2').value],layout:$('layout').value}).then(()=>'Configuration enregistrée'));
+$('swap').onclick=()=>{[$('p1').value,$('p2').value]=[$('p2').value,$('p1').value];say('Inversé : pensez à enregistrer')};
+api('status').then(s=>{$('layout').value=s.layout;s.panels.slice(0,2).forEach((x,i)=>$('p'+(i+1)).value=x.address);if(!s.panels.length)say('Commencez par rechercher les écrans, plus bas.')}).catch(e=>say(e.message,true));
+</script></body></html>

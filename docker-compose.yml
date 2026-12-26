@@ -1,0 +1,18 @@
+services:
+  ipixel-wall:
+    build: .
+    container_name: ipixel-wall
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./data:/data
+      # Bluetooth de l'hôte : le conteneur parle à son service BlueZ
+      - /run/dbus/system_bus_socket:/run/dbus/system_bus_socket
+    environment:
+      TZ: Europe/Paris
+      DBUS_SYSTEM_BUS_ADDRESS: unix:path=/run/dbus/system_bus_socket
+      # SIMULATE: "1"   # essayer sans écrans
+    security_opt:
+      # Sous Ubuntu/Debian, le profil AppArmor par défaut de Docker bloque D-Bus
+      - apparmor=unconfined
