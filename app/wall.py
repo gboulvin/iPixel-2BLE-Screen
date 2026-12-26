@@ -22,6 +22,13 @@ class Wall:
         boxes = self._boxes()
         return max(b[2] for b in boxes), max(b[3] for b in boxes)
 
+    @property
+    def expected_size(self) -> tuple[int, int]:
+        """Taille connue, ou supposée (écrans 64x16) tant qu'on ne s'est pas connecté."""
+        sizes = [x.size if x.code is not None else (64, 16) for x in self.panels] or [(64, 16)] * 2
+        boxes = layout_boxes(sizes, self.layout)
+        return max(b[2] for b in boxes), max(b[3] for b in boxes)
+
     def _boxes(self):
         return layout_boxes([panel.size for panel in self.panels], self.layout)
 

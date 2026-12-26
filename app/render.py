@@ -1,14 +1,17 @@
-"""Rendu du texte et des images sur la grande surface, découpe et encodage GIF."""
+"""Images, polices, découpe et encodage GIF."""
 import io
-import math
 import os
 from dataclasses import dataclass
+from functools import lru_cache
 
-from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageSequence
+import numpy as np
+from PIL import Image, ImageFont, ImageOps, ImageSequence
 
 FONT = os.environ.get("FONT", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf")
+REFERENCE = "ÉÀÊÇgjpqy|"
 MIN_DELAY_MS = 40
 MAX_FRAMES = 400
+FITS = ("contain", "cover", "stretch")
 Box = tuple[int, int, int, int]
 
 
@@ -30,55 +33,21 @@ def layout_boxes(sizes: list[tuple[int, int]], layout: str) -> list[Box]:
     return boxes
 
 
-def _font(line_height: int) -> ImageFont.FreeTypeFont:
+@lru_cache(maxsize=64)
+def load_font(line_height: int) -> ImageFont.FreeTypeFont:
     """Plus grande taille dont accents et jambages tiennent dans la ligne."""
     best = ImageFont.truetype(FONT, 5)
     for size in range(6, line_height * 2):
         font = ImageFont.truetype(FONT, size)
-        _, top, _, bottom = font.getbbox("ÉÀÊÇgjpqy|")
+        _, top, _, bottom = font.getbbox(REFERENCE)
         if bottom - top > line_height:
             break
         best = font
     return best
 
 
-def text(message: str, size: tuple[int, int], *, color="#ffffff", background="#000000",
-         mode="auto", speed=40) -> Animation:
-    """mode : auto (défile si trop long), static ou scroll. speed : pixels par seconde."""
-    width, height = size
-    lines = message.split("\n")
-    line_height = height // len(lines)
-    font = _font(line_height)
-    probe = ImageDraw.Draw(Image.new("RGB", (1, 1)))
-    probe.fontmode = "1"
-    widths = [math.ceil(probe.textlength(line, font=font)) for line in lines]
-    _, top, _, bottom = font.getbbox("ÉÀÊÇgjpqy|")
-    scroll = mode == "scroll" or (mode == "auto" and max(widths) > width)
-
-    strip_width = max(widths) if scroll else width
-    strip = Image.new("RGB", (max(strip_width, 1), height), background)
-    draw = ImageDraw.Draw(strip)
-    draw.fontmode = "1"  # pas de lissage : plus net sur des LED
-    for i, (line, line_width) in enumerate(zip(lines, widths)):
-        y = i * line_height + (line_height - (bottom - top)) // 2 - top
-        draw.text((0 if scroll else (width - line_width) // 2, y), line, font=font, fill=color)
-    if not scroll:
-        return Animation([strip], [1000])
-
-    travel = strip.width + width
-    step = max(math.ceil(speed * MIN_DELAY_MS / 1000), math.ceil(travel / MAX_FRAMES))
-    delay = max(round(step * 100 / speed) * 10, 10)
-    frames = []
-    for offset in range(0, travel, step):
-        frame = Image.new("RGB", size, background)
-        frame.paste(strip, (width - offset, 0))
-        frames.append(frame)
-    return Animation(frames, [delay] * len(frames))
-
-
-def image(data: bytes, size: tuple[int, int], fit="contain") -> Animation:
-    resize = {"contain": ImageOps.pad, "cover": ImageOps.fit,
-              "stretch": lambda im, s, method: im.resize(s, method)}[fit]
+def load(data: bytes) -> Animation:
+    """Lit une image fixe ou animée, sur fond noir."""
     frames, delays = [], []
     with Image.open(io.BytesIO(data)) as source:
         if getattr(source, "n_frames", 1) > MAX_FRAMES:
@@ -86,10 +55,36 @@ def image(data: bytes, size: tuple[int, int], fit="contain") -> Animation:
         for frame in ImageSequence.Iterator(source):
             delays.append(max(round(frame.info.get("duration", 100) / 10) * 10, 20))
             rgba = frame.convert("RGBA")
-            flat = Image.alpha_composite(Image.new("RGBA", rgba.size, "black"), rgba).convert("RGB")
-            frames.append(resize(flat, size, method=Image.Resampling.LANCZOS)
-                          if fit != "stretch" else resize(flat, size, Image.Resampling.LANCZOS))
+            rgba.thumbnail((1024, 1024))  # inutile de garder plus pour quelques LED
+            frames.append(Image.alpha_composite(Image.new("RGBA", rgba.size, "black"), rgba).convert("RGB"))
     return Animation(frames, delays)
+
+
+def image(data: bytes, size: tuple[int, int], fit="contain") -> Animation:
+    resize = {"contain": ImageOps.pad, "cover": ImageOps.fit, "stretch": Image.Image.resize}[fit]
+    source = load(data)
+    return Animation([resize(f, size, Image.Resampling.LANCZOS) for f in source.frames], source.delays)
+
+
+def thumbnail(anim: Animation, box: tuple[int, int]) -> Animation:
+    """Réduit une image pour la placer à côté du texte."""
+    w, h = anim.frames[0].size
+    ratio = min(box[0] / w, box[1] / h)
+    size = max(round(w * ratio), 1), max(round(h * ratio), 1)
+    return Animation([f.resize(size, Image.Resampling.LANCZOS) for f in anim.frames], anim.delays)
+
+
+def _quantize(frames: list[Image.Image], colors: int) -> list[Image.Image]:
+    """Une seule palette pour toute l'animation : bien plus court à transmettre."""
+    pixels = np.concatenate([np.asarray(f).reshape(-1, 3) for f in frames])
+    exact = np.unique(pixels, axis=0)
+    if len(exact) <= 256:
+        palette = Image.new("P", (1, 1))
+        palette.putpalette(np.resize(exact, (256, 3)).astype(np.uint8).tobytes())
+    else:
+        sample = pixels[::max(len(pixels) // 100_000, 1)]
+        palette = Image.fromarray(sample[None]).quantize(colors, Image.Quantize.MEDIANCUT)
+    return [f.quantize(palette=palette, dither=Image.Dither.NONE) for f in frames]
 
 
 def to_gif(anim: Animation, box: Box | None = None) -> bytes:
@@ -97,9 +92,9 @@ def to_gif(anim: Animation, box: Box | None = None) -> bytes:
     out = io.BytesIO()
     # Pillow fusionne les images identiques : une moitié immobile devient un GIF fixe.
     if all(f.tobytes() == frames[0].tobytes() for f in frames[1:]):
-        frames[0].quantize(256).save(out, "GIF", duration=min(sum(anim.delays), 60000), loop=0)
+        _quantize(frames[:1], 256)[0].save(out, "GIF", duration=min(sum(anim.delays), 60000), loop=0)
     else:
-        first, *rest = [f.quantize(256) for f in frames]
+        first, *rest = _quantize(frames, 96)
         first.save(out, "GIF", save_all=True, append_images=rest, duration=anim.delays,
                    loop=0, disposal=2, optimize=False)
     return out.getvalue()

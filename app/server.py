@@ -4,19 +4,23 @@ import json
 import logging
 import os
 import re
+from functools import lru_cache
 from pathlib import Path
 
 from aiohttp import web
 from PIL import ImageColor, UnidentifiedImageError
 
 from . import protocol as p
-from . import render
+from . import effects, render
 from .panel import BleLink, PanelError, SimLink
+from .templates import TEMPLATES
 from .wall import Wall
 
 STATIC = Path(__file__).parent / "static"
 MAC = re.compile(r"([0-9A-F]{2}:){5}[0-9A-F]{2}")
+NAME = re.compile(r"[\w-]{1,40}")
 WALL, PREVIEW = web.AppKey("wall", dict), web.AppKey("preview", dict)
+RENDERING = web.AppKey("rendering", asyncio.Semaphore)
 
 
 def simulated() -> bool:
@@ -69,38 +73,156 @@ async def errors(request, handler):
 
 async def show(request, make_animation) -> web.Response:
     wall = request.app[WALL]["wall"]
-    await wall.connect()  # la taille totale n'est connue qu'une fois connecté
+    await wall.connect()  # la taille exacte n'est connue qu'une fois connecté
     anim = await asyncio.to_thread(make_animation, wall.size)
     await wall.show(anim)
     request.app[PREVIEW]["gif"] = await asyncio.to_thread(render.to_gif, anim)
     return web.json_response({"ok": True, "size": wall.size, "frames": len(anim.frames)})
 
 
+def choice(name: str, value, allowed) -> str:
+    if value not in allowed:
+        raise ValueError(f"{name} : {', '.join(allowed)}")
+    return value
+
+
+def text_options(data: dict) -> dict:
+    """Vérifie les options reçues et les traduit pour effects.compose."""
+    options = {"text": str(data.get("text", ""))}
+    if len(options["text"]) > effects.MAX_TEXT:
+        raise ValueError(f"texte trop long (maximum {effects.MAX_TEXT} caractères)")
+    for key, allowed in (("mode", effects.MODES), ("effect", effects.EFFECTS), ("fill", effects.FILLS),
+                         ("border", effects.BORDERS), ("scene", effects.SCENES)):
+        if data.get(key):
+            options[key] = choice(key, data[key], allowed)
+    for key in ("color", "background", "border_color"):
+        if key in data:
+            ImageColor.getrgb(data[key])
+            options[key] = data[key]
+    if data.get("colors"):
+        if not isinstance(data["colors"], list) or not 2 <= len(data["colors"]) <= 8:
+            raise ValueError("colors : liste de 2 à 8 couleurs")
+        for color in data["colors"]:
+            ImageColor.getrgb(color)
+        options["colors"] = data["colors"]
+    if "speed" in data:
+        options["speed"] = float(data["speed"])
+        if not 5 <= options["speed"] <= 200:
+            raise ValueError("speed : de 5 à 200 pixels par seconde")
+    if data.get("image"):
+        options["image"] = library_file(data["image"]).read_bytes()
+    if not options["text"].strip() and not options.get("scene"):
+        raise ValueError("il faut un texte ou un fond animé (scene)")
+    return options
+
+
+def template_options(data: dict) -> dict:
+    """Options d'un modèle, que la requête peut modifier (text, color...)."""
+    name = data["name"]
+    if name not in TEMPLATES:
+        raise ValueError(f"modèle inconnu : {name}")
+    return text_options({**TEMPLATES[name][2], **{k: v for k, v in data.items() if k != "name"}})
+
+
+def build(options: dict, size) -> render.Animation:
+    options = dict(options)
+    if source := options.pop("image", None):
+        inner = size[1] - (2 if options.get("border", "none") != "none" else 0)
+        options["picture"] = render.thumbnail(render.load(source), (size[0] // 2, inner))
+    return effects.compose(size, **options)
+
+
 async def post_text(request):
+    options = text_options(await body(request))
+    return await show(request, lambda size: build(options, size))
+
+
+async def post_template(request):
+    options = template_options(await body(request))
+    return await show(request, lambda size: build(options, size))
+
+
+async def post_render(request):
+    """Aperçu sans envoi aux écrans. Avec name : un modèle ; sinon : comme /api/text."""
     data = await body(request)
-    message = str(data["text"])
-    if not message.strip():
-        raise ValueError("texte vide")
-    options = {k: data[k] for k in ("color", "background", "mode") if k in data}
-    for key in ("color", "background"):
-        if key in options:
-            ImageColor.getrgb(options[key])
-    if options.get("mode", "auto") not in ("auto", "static", "scroll"):
-        raise ValueError("mode : auto, static ou scroll")
-    speed = float(data.get("speed", 40))
-    if not 5 <= speed <= 200:
-        raise ValueError("speed : de 5 à 200 pixels par seconde")
-    return await show(request, lambda size: render.text(message, size, speed=speed, **options))
+    options = template_options(data) if "name" in data else text_options(data)
+    size = request.app[WALL]["wall"].expected_size
+    gif = await asyncio.to_thread(lambda: render.to_gif(build(options, size)))
+    return web.Response(body=gif, content_type="image/gif")
+
+
+@lru_cache(maxsize=2 * len(TEMPLATES))
+def template_gif(name: str, size: tuple[int, int]) -> bytes:
+    return render.to_gif(build(template_options({"name": name}), size))
+
+
+async def get_template_gif(request):
+    size = request.app[WALL]["wall"].expected_size
+    async with request.app[RENDERING]:  # un à la fois, pour ménager un Raspberry Pi
+        gif = await asyncio.to_thread(template_gif, request.match_info["name"], size)
+    return web.Response(body=gif, content_type="image/gif")
+
+
+async def get_templates(request):
+    return web.json_response([{"name": n, "title": t, "category": c, "text": o.get("text", "")}
+                              for n, (t, c, o) in TEMPLATES.items()])
+
+
+async def uploaded(request) -> bytes:
+    if request.content_type.startswith("multipart/"):
+        return (await request.post())["file"].file.read()
+    return await request.read()
 
 
 async def post_image(request):
-    fit = request.query.get("fit", "contain")
-    if fit not in ("contain", "cover", "stretch"):
-        raise ValueError("fit : contain, cover ou stretch")
-    if request.content_type.startswith("multipart/"):
-        data = (await request.post())["file"].file.read()
-    else:
-        data = await request.read()
+    fit = choice("fit", request.query.get("fit", "contain"), render.FITS)
+    data = await uploaded(request)
+    return await show(request, lambda size: render.image(data, size, fit))
+
+
+# --- Bibliothèque d'images ---
+
+def library_file(name) -> Path:
+    path = library_path(name)
+    if not path.exists():
+        raise ValueError(f"image inconnue : {name}")
+    return path
+
+
+def library_path(name) -> Path:
+    if not isinstance(name, str) or not NAME.fullmatch(name):
+        raise ValueError("nom d'image : lettres, chiffres, - et _ (40 au maximum)")
+    return config_file().parent / "library" / name
+
+
+async def get_library(request):
+    folder = config_file().parent / "library"
+    return web.json_response(sorted(f.name for f in folder.iterdir()) if folder.exists() else [])
+
+
+async def get_library_image(request):
+    data = library_file(request.match_info["name"]).read_bytes()
+    gif = await asyncio.to_thread(lambda: render.to_gif(render.thumbnail(render.load(data), (128, 64))))
+    return web.Response(body=gif, content_type="image/gif", headers={"Cache-Control": "no-cache"})
+
+
+async def put_library_image(request):
+    path = library_path(request.match_info["name"])
+    data = await uploaded(request)
+    await asyncio.to_thread(render.load, data)  # refuse ce qui n'est pas une image
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return web.json_response({"ok": True})
+
+
+async def delete_library_image(request):
+    library_file(request.match_info["name"]).unlink()
+    return web.json_response({"ok": True})
+
+
+async def show_library_image(request):
+    fit = choice("fit", request.query.get("fit", "contain"), render.FITS)
+    data = library_file(request.match_info["name"]).read_bytes()
     return await show(request, lambda size: render.image(data, size, fit))
 
 
@@ -134,7 +256,7 @@ async def post_identify(request):
     """Affiche 1, 2... sur chaque écran pour vérifier leur ordre."""
     wall = request.app[WALL]["wall"]
     await wall.connect()
-    gifs = [render.to_gif(render.text(str(i + 1), x.size)) for i, x in enumerate(wall.panels)]
+    gifs = [render.to_gif(effects.compose(x.size, text=str(i + 1))) for i, x in enumerate(wall.panels)]
     await wall.show_each(gifs, animated=False)
     return web.json_response({"ok": True})
 
@@ -193,10 +315,16 @@ async def on_cleanup(app):
 def make_app() -> web.Application:
     app = web.Application(middlewares=[errors], client_max_size=10 * 1024 * 1024)
     app[WALL], app[PREVIEW] = {"wall": make_wall(load_config())}, {}
+    app[RENDERING] = asyncio.Semaphore(1)
     app.on_cleanup.append(on_cleanup)
     app.add_routes([
         web.get("/", index), web.get("/api/status", get_status), web.get("/api/scan", get_scan),
         web.get("/api/preview.gif", get_preview),
+        web.get("/api/templates", get_templates), web.get("/api/template/{name}.gif", get_template_gif),
+        web.post("/api/template", post_template), web.post("/api/render", post_render),
+        web.get("/api/library", get_library), web.get("/api/library/{name}", get_library_image),
+        web.put("/api/library/{name}", put_library_image), web.delete("/api/library/{name}", delete_library_image),
+        web.post("/api/library/{name}/show", show_library_image),
         web.post("/api/text", post_text), web.post("/api/image", post_image),
         web.post("/api/brightness", post_brightness), web.post("/api/power", post_power),
         web.post("/api/clear", post_clear), web.post("/api/identify", post_identify),

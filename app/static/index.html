@@ -3,54 +3,106 @@
 <title>Mur iPixel</title>
 <style>
 :root{color-scheme:light dark}
-body{font:16px system-ui,sans-serif;max-width:640px;margin:0 auto;padding:16px}
-fieldset{border:1px solid #8886;border-radius:8px;margin:0 0 16px;padding:12px;display:flex;flex-wrap:wrap;gap:10px;align-items:center}
-legend{font-weight:600}
+body{font:16px system-ui,sans-serif;max-width:760px;margin:0 auto;padding:16px}
+section{border:1px solid #8886;border-radius:8px;margin:0 0 16px;padding:12px}
+h2{font-size:1.05rem;margin:0 0 10px}h3{font-size:.9rem;margin:12px 0 6px;font-weight:600}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:10px}
+label{display:inline-flex;align-items:center;gap:6px}
 textarea{width:100%;box-sizing:border-box;font:inherit}
 button,select,input{font:inherit;min-height:38px}
-input[type=text]{width:12em}
-#preview{width:100%;image-rendering:pixelated;background:#000;border-radius:8px;min-height:80px;display:block;margin-bottom:12px}
-#msg{min-height:1.5em;margin:0 0 12px}.err{color:#d33}
+input[type=text]{width:11.5em}[hidden]{display:none!important}
+#top{position:sticky;top:0;background:Canvas;padding:8px 0;z-index:1}
+#preview{width:100%;image-rendering:pixelated;background:#000;border-radius:8px;min-height:60px;max-height:200px;object-fit:contain;display:block}
+#msg{min-height:1.5em;margin:6px 0 0}.err{color:#d33}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px}
+.tile{display:flex;flex-direction:column;gap:4px;padding:6px;text-align:left;cursor:pointer}
+.tile img{width:100%;height:52px;object-fit:contain;image-rendering:pixelated;background:#000;border-radius:4px}
 </style></head><body>
 <h1>Mur iPixel</h1>
-<img id="preview" alt="Aperçu du dernier contenu envoyé">
-<p id="msg" role="status"></p>
-<fieldset><legend>Texte</legend>
-<textarea id="text" rows="2" aria-label="Texte à afficher">Bonjour !</textarea>
-<label>Couleur <input type="color" id="color" value="#ff8800"></label>
-<label>Fond <input type="color" id="background" value="#000000"></label>
-<select id="mode" aria-label="Défilement"><option value="auto">Défile si trop long</option><option value="scroll">Défile toujours</option><option value="static">Fixe</option></select>
-<label>Vitesse <input type="range" id="speed" min="10" max="120" value="40"></label>
-<button id="sendText">Envoyer</button></fieldset>
-<fieldset><legend>Image ou GIF</legend>
-<input type="file" id="file" accept="image/*" aria-label="Fichier image">
+<div id="top"><img id="preview" alt="Aperçu du contenu"><p id="msg" role="status"></p></div>
+
+<section><h2>Texte et effets</h2>
+<textarea id="text" rows="2" maxlength="300" aria-label="Texte à afficher">🎉 Bonjour !</textarea>
+<div class="row">
+<label>Mouvement <select id="mode"><option value="auto">Défile si trop long</option><option value="static">Fixe</option><option value="scroll">Vers la gauche</option><option value="scroll_right">Vers la droite</option><option value="up">Vers le haut</option><option value="down">Vers le bas</option></select></label>
+<label>Effet <select id="effect"><option value="none">Aucun</option><option value="blink">Clignote</option><option value="breathe">Respire</option><option value="wave">Vague</option><option value="typewriter">Machine à écrire</option></select></label>
+<label>Vitesse <input type="range" id="speed" min="10" max="120" value="40"></label></div>
+<div class="row">
+<label>Couleurs <select id="fill"><option value="solid">Unie</option><option value="gradient">Dégradé</option><option value="letters">Une par lettre</option><option value="rainbow">Arc-en-ciel animé</option></select></label>
+<input type="color" id="c1" value="#ff8800" aria-label="Couleur 1"><input type="color" id="c2" value="#ff40ff" aria-label="Couleur 2"><input type="color" id="c3" value="#30c0ff" aria-label="Couleur 3"></div>
+<div class="row">
+<label>Fond <select id="scene"><option value="">Uni</option><option value="fire">Feu</option><option value="matrix">Matrix</option><option value="plasma">Plasma</option><option value="rainbow">Arc-en-ciel</option><option value="stars">Étoiles</option><option value="snow">Neige</option><option value="rain">Pluie</option><option value="confetti">Confettis</option><option value="fireworks">Feux d'artifice</option></select></label>
+<input type="color" id="background" value="#000000" aria-label="Couleur du fond">
+<label>Bordure <select id="border"><option value="none">Aucune</option><option value="solid">Unie</option><option value="chase">Chenillard</option><option value="rainbow">Arc-en-ciel</option></select></label>
+<input type="color" id="border_color" value="#ffffff" aria-label="Couleur de la bordure">
+<label>Image à gauche <select id="image"><option value="">Aucune</option></select></label></div>
+<div class="row"><button id="see">Aperçu</button><button id="sendText">Envoyer</button>
+<small>Astuce : <code>[red]chaud [blue]froid[/]</code> colore une partie du texte.</small></div></section>
+
+<section><h2>Modèles</h2><small>Un clic envoie le modèle aux écrans.</small><div id="templates"></div></section>
+
+<section><h2>Images et GIF</h2>
+<div class="row"><input type="file" id="file" accept="image/*" aria-label="Fichier image">
 <select id="fit" aria-label="Cadrage"><option value="contain">Image entière</option><option value="cover">Remplir (rogne)</option><option value="stretch">Étirer</option></select>
-<button id="sendImage">Envoyer</button></fieldset>
-<fieldset><legend>Écrans</legend>
+<button id="sendImage">Envoyer</button><input type="text" id="name" placeholder="nom" maxlength="40" aria-label="Nom dans la bibliothèque"><button id="keep">Ajouter à la bibliothèque</button></div>
+<h3>Bibliothèque</h3><div id="library" class="grid"></div></section>
+
+<section><h2>Écrans</h2><div class="row">
 <label>Luminosité <input type="range" id="bright" min="1" max="100" value="50"></label>
 <button id="on">Allumer</button><button id="off">Éteindre</button><button id="clear">Effacer</button>
-<button id="disconnect">Libérer le Bluetooth</button></fieldset>
-<fieldset><legend>Configuration</legend>
+<button id="disconnect">Libérer le Bluetooth</button></div></section>
+
+<section><h2>Configuration</h2><div class="row">
 <button id="scan">Rechercher les écrans</button>
 <label>Écran 1 (gauche ou haut) <input type="text" id="p1" list="found"></label>
 <label>Écran 2 (droite ou bas) <input type="text" id="p2" list="found"></label><datalist id="found"></datalist>
 <select id="layout" aria-label="Disposition"><option value="horizontal">Côte à côte</option><option value="vertical">Empilés</option></select>
-<button id="swap">Inverser</button><button id="save">Enregistrer</button><button id="identify">Numéroter les écrans</button></fieldset>
+<button id="swap">Inverser</button><button id="save">Enregistrer</button><button id="identify">Numéroter les écrans</button></div></section>
 <script>
 const $=id=>document.getElementById(id);
 function say(t,err){$('msg').textContent=t;$('msg').className=err?'err':''}
-async function api(path,opt){const r=await fetch('api/'+path,opt);const j=await r.json().catch(()=>({}));if(!r.ok)throw Error(j.error||r.statusText);return j}
-const post=(path,data)=>api(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data||{})});
+async function call(path,opt){const r=await fetch('api/'+path,opt);if(!r.ok){const j=await r.json().catch(()=>({}));throw Error(j.error||r.statusText)}return r}
+const api=(path,opt)=>call(path,opt).then(r=>r.json());
+const json=data=>({method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data||{})});
+const post=(path,data)=>api(path,json(data));
 const refresh=()=>{$('preview').src='api/preview.gif?'+Date.now()};
-function bind(id,busy,fn,ev='click'){$(id).addEventListener(ev,async()=>{const b=$(id);b.disabled=true;say(busy);try{say(await fn()||'Terminé')}catch(e){say(e.message,true)}finally{b.disabled=false}})}
-bind('sendText','Envoi…',async()=>{await post('text',{text:$('text').value,color:$('color').value,background:$('background').value,mode:$('mode').value,speed:+$('speed').value});refresh()});
-bind('sendImage','Envoi…',async()=>{const f=$('file').files[0];if(!f)throw Error('Choisissez un fichier');await api('image?fit='+$('fit').value,{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:f});refresh()});
-bind('bright','Réglage…',()=>post('brightness',{value:+$('bright').value}).then(()=>0),'change');
-bind('on','Allumage…',()=>post('power',{on:true}).then(()=>0));
-bind('off','Extinction…',()=>post('power',{on:false}).then(()=>0));
-for(const c of['clear','identify'])bind(c,'Envoi…',()=>post(c).then(()=>0));
+async function run(b,busy,fn){b.disabled=true;say(busy);try{const r=await fn();say(typeof r==='string'?r:'Terminé')}catch(e){say(e.message,true)}finally{b.disabled=false}}
+const bind=(id,busy,fn,ev='click')=>$(id).addEventListener(ev,()=>run($(id),busy,fn));
+function el(tag,props,...kids){const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e}
+
+function form(){const d={text:$('text').value,speed:+$('speed').value,color:$('c1').value,colors:['c1','c2','c3'].map(i=>$(i).value)};
+ for(const k of['mode','effect','fill','scene','background','border','border_color','image'])d[k]=$(k).value;return d}
+function sync(){const f=$('fill').value;$('c1').hidden=f==='rainbow';$('c2').hidden=$('c3').hidden=f==='solid'||f==='rainbow';
+ $('background').hidden=!!$('scene').value;$('border_color').hidden=!['solid','chase'].includes($('border').value)}
+for(const i of['fill','scene','border'])$(i).addEventListener('change',sync);sync();
+bind('see','Calcul…',async()=>{const b=await(await call('render',json(form()))).blob();$('preview').src=URL.createObjectURL(b);return'Aperçu (non envoyé)'});
+bind('sendText','Envoi…',async()=>{await post('text',form());refresh()});
+
+api('templates').then(list=>{let cat,grid;for(const t of list){
+ if(t.category!==cat){cat=t.category;grid=el('div',{className:'grid'});$('templates').append(el('h3',{textContent:cat}),grid)}
+ const b=el('button',{className:'tile'},el('img',{loading:'lazy',alt:'',src:'api/template/'+t.name+'.gif'}),t.title);
+ b.onclick=()=>run(b,'Envoi de « '+t.title+' »…',async()=>{await post('template',{name:t.name});refresh()});grid.append(b)}}).catch(e=>say(e.message,true));
+
+async function library(){const names=await api('library'),chosen=$('image').value;
+ $('image').replaceChildren(new Option('Aucune',''),...names.map(n=>new Option(n,n)));$('image').value=names.includes(chosen)?chosen:'';
+ $('library').replaceChildren(...names.map(n=>{const u='library/'+encodeURIComponent(n);
+  const s=el('button',{className:'tile'},el('img',{loading:'lazy',alt:'',src:'api/'+u}),n),x=el('button',{textContent:'Supprimer'});
+  s.onclick=()=>run(s,'Envoi…',async()=>{await post(u+'/show?fit='+$('fit').value);refresh()});
+  x.onclick=()=>{if(confirm('Supprimer « '+n+' » ?'))run(x,'Suppression…',async()=>{await api(u,{method:'DELETE'});await library()})};
+  return el('div',{},s,x)}));if(!names.length)$('library').textContent='Vide pour le moment.'}
+library().catch(e=>say(e.message,true));
+function file(){const f=$('file').files[0];if(!f)throw Error('Choisissez un fichier');return f}
+const raw=(method,f)=>({method,headers:{'Content-Type':'application/octet-stream'},body:f});
+$('file').addEventListener('change',()=>{const f=$('file').files[0];if(f)$('name').value=f.name.replace(/\.[^.]*$/,'').replace(/[^\p{L}\p{N}_-]+/gu,'-').slice(0,40)});
+bind('sendImage','Envoi…',async()=>{await api('image?fit='+$('fit').value,raw('POST',file()));refresh()});
+bind('keep','Ajout…',async()=>{const f=file();if(!$('name').value)throw Error('Donnez un nom à l’image');await api('library/'+encodeURIComponent($('name').value),raw('PUT',f));await library();return'Ajoutée à la bibliothèque'});
+
+bind('bright','Réglage…',()=>post('brightness',{value:+$('bright').value}),'change');
+bind('on','Allumage…',()=>post('power',{on:true}));
+bind('off','Extinction…',()=>post('power',{on:false}));
+for(const c of['clear','identify'])bind(c,'Envoi…',()=>post(c));
 bind('disconnect','Déconnexion…',()=>post('disconnect').then(()=>'Écrans libérés : le téléphone peut s’y connecter'));
-bind('scan','Recherche (8 s)…',async()=>{const l=await api('scan');$('found').replaceChildren(...l.map(d=>{const o=document.createElement('option');o.value=d.address;o.label=d.name+' ('+d.rssi+' dBm)';return o}));
+bind('scan','Recherche (8 s)…',async()=>{const l=await api('scan');$('found').replaceChildren(...l.map(d=>el('option',{value:d.address,label:d.name+' ('+d.rssi+' dBm)'})));
  if(!$('p1').value&&!$('p2').value)l.slice(0,2).forEach((d,i)=>$('p'+(i+1)).value=d.address);return l.length+' écran(s) trouvé(s)'+(l.length?'. Pensez à enregistrer.':'')});
 bind('save','Enregistrement…',()=>post('config',{panels:[$('p1').value,$('p2').value],layout:$('layout').value}).then(()=>'Configuration enregistrée'));
 $('swap').onclick=()=>{[$('p1').value,$('p2').value]=[$('p2').value,$('p1').value];say('Inversé : pensez à enregistrer')};
